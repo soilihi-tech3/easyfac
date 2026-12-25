@@ -185,26 +185,85 @@
 
 /* ── Champs téléphone ─────────────────────────────────────────────────────── */
 .fm-phone-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
   align-items: stretch;
   width: 100%;
   min-width: 0;
 }
 
-.fm-phone-prefix {
-  width: 92px;
-  flex-shrink: 0;
+.fm-phone-row.fm-phone-row-custom {
+  grid-template-columns: 108px minmax(0, 1fr);
+}
+
+.fm-phone-row .fm-phone-prefix {
+  width: 100% !important;
+  min-width: 0 !important;
   border-right: none !important;
   border-top-right-radius: 0 !important;
   border-bottom-right-radius: 0 !important;
   background: var(--bg-surface);
-  padding-left: 8px !important;
-  padding-right: 4px !important;
+  padding: 10px 6px !important;
+  text-align: center;
+  font-weight: 600;
+  cursor: pointer;
 }
 
-.fm-phone-input {
-  flex: 1;
+.fm-phone-custom-wrap {
+  display: flex;
+  align-items: stretch;
   min-width: 0;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-right: none;
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
+  overflow: hidden;
+}
+
+.fm-phone-custom-wrap:focus-within {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px var(--brand-muted);
+  background: var(--bg-card);
+  z-index: 1;
+}
+
+.fm-phone-custom-input {
+  width: 100%;
+  min-width: 0;
+  flex: 1;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 10px 4px 10px 8px !important;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 600;
+  outline: none;
+  text-align: center;
+}
+
+.fm-phone-custom-back {
+  width: 26px;
+  flex-shrink: 0;
+  border: none;
+  border-left: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.fm-phone-custom-back:hover {
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+}
+
+.fm-phone-row .fm-phone-input {
+  width: 100% !important;
+  min-width: 0 !important;
   border-top-left-radius: 0 !important;
   border-bottom-left-radius: 0 !important;
 }
@@ -547,3 +606,4 @@
     font-size: 13.5px;
   }
 }
+

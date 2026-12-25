@@ -86,12 +86,16 @@ const emptyArticle = (defaultPrixKg = 6000) => ({
   total: 0,
 });
 
+const PRESET_PHONE_PREFIXES = ['+221', '+269', '+33'];
+
 const extractPhoneParts = (phone) => {
-  if (!phone) return { prefix: '+221', number: '' };
-  if (phone.startsWith('+221')) return { prefix: '+221', number: phone.substring(4) };
-  if (phone.startsWith('+269')) return { prefix: '+269', number: phone.substring(4) };
-  if (phone.startsWith('+33')) return { prefix: '+33', number: phone.substring(3) };
-  return { prefix: '+221', number: phone };
+  if (!phone) return { prefix: '+221', number: '', isPreset: true };
+  for (const p of PRESET_PHONE_PREFIXES) {
+    if (phone.startsWith(p)) {
+      return { prefix: p, number: phone.substring(p.length), isPreset: true };
+    }
+  }
+  return { prefix: '+221', number: phone, isPreset: false };
 };
 
 /** Calcule le total d'un article selon son mode */
@@ -348,6 +352,7 @@ export default function FactureModal({ facture, onClose, onSave, prixKg, devise 
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const [step, setStep] = useState(1);
+  const [customCodes, setCustomCodes] = useState({});
   const searchRef = useRef(null);
   const bodyRef = useRef(null);
 
@@ -413,6 +418,8 @@ export default function FactureModal({ facture, onClose, onSave, prixKg, devise 
   }, [clientSearch, clients]);
 
   const selectClient = (client) => {
+    const key = clientTarget === 'expediteur' ? 'exp' : 'dest';
+    setCustomCodes(prev => ({ ...prev, [key]: { active: false, code: '' } }));
     setForm(f => ({ ...f, [clientTarget]: { id: client.id, nom: client.nom, prenom: client.prenom, telephone: client.telephone } }));
     setShowClientDropdown(false);
     setClientSearch('');
@@ -608,6 +615,115 @@ export default function FactureModal({ facture, onClose, onSave, prixKg, devise 
       <span className="section-label" style={{ margin: 0 }}>{label}</span>
     </div>
   );
+
+  const renderPhoneInput = (fieldKey, fullPhone, onPhoneChange, placeholder = 'Numéro sans le code') => {
+    const customState = customCodes[fieldKey];
+    const isCustom = !!customState?.active;
+    const parts = extractPhoneParts(fullPhone);
+
+    let activeCode = parts.prefix;
+    let activeNumber = parts.number;
+
+    if (isCustom) {
+      activeCode = customState.code ?? '';
+      const normalized = activeCode ? (activeCode.startsWith('+') ? activeCode : `+${activeCode}`) : '';
+      if (normalized && fullPhone && fullPhone.startsWith(normalized)) {
+        activeNumber = fullPhone.substring(normalized.length);
+      } else {
+        activeNumber = fullPhone || '';
+      }
+    }
+
+    const formatCodeForSave = (rawCode) => {
+      const digits = rawCode.replace(/[^\d]/g, '').slice(0, 4);
+      return digits ? `+${digits}` : '';
+    };
+
+    const handleSelectChange = (e) => {
+      const val = e.target.value;
+      if (val === '__custom__') {
+        setCustomCodes(prev => ({ ...prev, [fieldKey]: { active: true, code: '' } }));
+        onPhoneChange(activeNumber);
+      } else {
+        setCustomCodes(prev => ({ ...prev, [fieldKey]: { active: false, code: '' } }));
+        onPhoneChange(val + activeNumber);
+      }
+    };
+
+    const handleCustomCodeChange = (e) => {
+      let raw = e.target.value.replace(/[^\d+]/g, '');
+      // Garder un seul '+' au début si saisi
+      if (raw.includes('+')) {
+        raw = '+' + raw.replace(/\+/g, '').slice(0, 4);
+      } else {
+        raw = raw.slice(0, 4);
+      }
+      setCustomCodes(prev => ({ ...prev, [fieldKey]: { active: true, code: raw } }));
+      onPhoneChange(formatCodeForSave(raw) + activeNumber);
+    };
+
+    const handleNumberChange = (e) => {
+      const digits = e.target.value.replace(/\D/g, '');
+      if (isCustom) {
+        onPhoneChange(formatCodeForSave(activeCode) + digits);
+      } else {
+        onPhoneChange(activeCode + digits);
+      }
+    };
+
+    const handleBackToPresets = () => {
+      setCustomCodes(prev => ({ ...prev, [fieldKey]: { active: false, code: '' } }));
+      onPhoneChange('+221' + activeNumber);
+    };
+
+    return (
+      <div className={`fm-phone-row ${isCustom ? 'fm-phone-row-custom' : ''}`}>
+        {isCustom ? (
+          <div className="fm-phone-custom-wrap">
+            <input
+              type="text"
+              inputMode="tel"
+              className="fm-phone-custom-input"
+              placeholder="+Code"
+              aria-label="Indicatif pays personnalisé"
+              value={activeCode}
+              onChange={handleCustomCodeChange}
+              autoFocus
+            />
+            <button
+              type="button"
+              className="fm-phone-custom-back"
+              onClick={handleBackToPresets}
+              title="Revenir à la liste des codes"
+              aria-label="Revenir à la liste des codes"
+            >
+              <ChevronDown size={13} />
+            </button>
+          </div>
+        ) : (
+          <select
+            className="form-input fm-phone-prefix"
+            value={parts.prefix}
+            onChange={handleSelectChange}
+            aria-label="Indicatif pays"
+          >
+            <option value="+221">+221</option>
+            <option value="+269">+269</option>
+            <option value="+33">+33</option>
+            <option value="__custom__">Autre</option>
+          </select>
+        )}
+        <input
+          className="form-input fm-phone-input"
+          type="tel"
+          inputMode="tel"
+          value={activeNumber}
+          onChange={handleNumberChange}
+          placeholder={placeholder}
+        />
+      </div>
+    );
+  };
 
   /** Carte d'une section tarifaire (render function, pas un composant, pour garder le focus) */
   const renderSection = (s) => {
@@ -917,24 +1033,7 @@ export default function FactureModal({ facture, onClose, onSave, prixKg, devise 
                         </div>
                         <div className="form-group">
                           <label className="form-label">Téléphone</label>
-                          <div className="fm-phone-row">
-                            <select
-                              className="form-input fm-phone-prefix"
-                              value={extractPhoneParts(form.expediteur?.telephone).prefix}
-                              onChange={e => updateExp('telephone', e.target.value + extractPhoneParts(form.expediteur?.telephone).number)}
-                            >
-                              <option value="+221">+221</option>
-                              <option value="+269">+269</option>
-                              <option value="+33">+33</option>
-                            </select>
-                            <input
-                              className="form-input fm-phone-input"
-                              inputMode="tel"
-                              value={extractPhoneParts(form.expediteur?.telephone).number}
-                              onChange={e => updateExp('telephone', extractPhoneParts(form.expediteur?.telephone).prefix + e.target.value.replace(/\D/g, ''))}
-                              placeholder="Numéro sans le code"
-                            />
-                          </div>
+                          {renderPhoneInput('exp', form.expediteur?.telephone || '', (val) => updateExp('telephone', val))}
                         </div>
                       </div>
                     </div>
@@ -955,24 +1054,7 @@ export default function FactureModal({ facture, onClose, onSave, prixKg, devise 
                         </div>
                         <div className="form-group">
                           <label className="form-label">Téléphone</label>
-                          <div className="fm-phone-row">
-                            <select
-                              className="form-input fm-phone-prefix"
-                              value={extractPhoneParts(form.destinataire?.telephone).prefix}
-                              onChange={e => updateDest('telephone', e.target.value + extractPhoneParts(form.destinataire?.telephone).number)}
-                            >
-                              <option value="+221">+221</option>
-                              <option value="+269">+269</option>
-                              <option value="+33">+33</option>
-                            </select>
-                            <input
-                              className="form-input fm-phone-input"
-                              inputMode="tel"
-                              value={extractPhoneParts(form.destinataire?.telephone).number}
-                              onChange={e => updateDest('telephone', extractPhoneParts(form.destinataire?.telephone).prefix + e.target.value.replace(/\D/g, ''))}
-                              placeholder="Numéro sans le code"
-                            />
-                          </div>
+                          {renderPhoneInput('dest', form.destinataire?.telephone || '', (val) => updateDest('telephone', val))}
                           {/* Bouton 2e numéro */}
                           {!form.destinataire?.telephone2 ? (
                             <button
@@ -992,30 +1074,16 @@ export default function FactureModal({ facture, onClose, onSave, prixKg, devise 
                                 <span style={{ fontSize: 11.5, color: 'var(--text-muted)', fontWeight: 600 }}>2ᵉ numéro</span>
                                 <button
                                   type="button"
-                                  onClick={() => updateDest('telephone2', '')}
+                                  onClick={() => {
+                                    setCustomCodes(prev => ({ ...prev, dest2: { active: false, code: '' } }));
+                                    updateDest('telephone2', '');
+                                  }}
                                   style={{ background: 'none', border: 'none', padding: 0, fontSize: 11.5, color: 'var(--danger)', cursor: 'pointer', fontWeight: 600 }}
                                 >
                                   Supprimer
                                 </button>
                               </div>
-                              <div className="fm-phone-row">
-                                <select
-                                  className="form-input fm-phone-prefix"
-                                  value={extractPhoneParts(form.destinataire?.telephone2).prefix}
-                                  onChange={e => updateDest('telephone2', e.target.value + extractPhoneParts(form.destinataire?.telephone2).number)}
-                                >
-                                  <option value="+221">+221</option>
-                                  <option value="+269">+269</option>
-                                  <option value="+33">+33</option>
-                                </select>
-                                <input
-                                  className="form-input fm-phone-input"
-                                  inputMode="tel"
-                                  value={extractPhoneParts(form.destinataire?.telephone2).number}
-                                  onChange={e => updateDest('telephone2', extractPhoneParts(form.destinataire?.telephone2).prefix + e.target.value.replace(/\D/g, ''))}
-                                  placeholder="2ᵉ numéro sans le code"
-                                />
-                              </div>
+                              {renderPhoneInput('dest2', form.destinataire?.telephone2 || '', (val) => updateDest('telephone2', val), '2ᵉ numéro sans le code')}
                             </div>
                           )}
                         </div>

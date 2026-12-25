@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { v4 as uuid } from 'uuid';
 import { getClients, getVoyages, getNextNumero, formatCurrency, formatDate, getVoyagesCache, getClientsCache, getParametresCache, convertCurrency } from '../../data/store';
-import { X, Search, Package, Send, Truck, CreditCard, Plus, Trash2, Scale, Banknote, Layers, ChevronDown, ChevronRight } from 'lucide-react';
+import { X, Search, Package, Send, Truck, CreditCard, Plus, Trash2, Scale, Banknote, Layers, ChevronDown, ChevronRight, ArrowLeft, ArrowRight, Check } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { createPortal } from 'react-dom';
+import './FactureModal.css';
 
 const MODES_PAIEMENT = [
   { value: 'cash', label: 'Cash' },
@@ -346,7 +347,25 @@ export default function FactureModal({ facture, onClose, onSave, prixKg, devise 
   const [clientTarget, setClientTarget] = useState('expediteur');
   const [errors, setErrors] = useState({});
   const [saving, setSaving] = useState(false);
+  const [step, setStep] = useState(1);
   const searchRef = useRef(null);
+  const bodyRef = useRef(null);
+
+  // Verrouille le scroll de la page derrière la modale pour éviter tout mouvement
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, []);
+
+  // Remonte en haut de la zone de formulaire à chaque changement d'étape
+  useEffect(() => {
+    if (bodyRef.current) {
+      bodyRef.current.scrollTop = 0;
+    }
+  }, [step]);
 
   useEffect(() => {
     const init = async () => {
@@ -470,11 +489,33 @@ export default function FactureModal({ facture, onClose, onSave, prixKg, devise 
   };
 
   // ─── Validation ────────────────────────────────────────────────────────────
+  const validateStep1 = () => {
+    const e = {};
+    if (!form.expediteur?.nom?.trim() || !form.expediteur?.prenom?.trim()) e.exp = 'Informations expéditeur requises (prénom et nom)';
+    if (!form.destinataire?.nom?.trim() || !form.destinataire?.prenom?.trim()) e.dest = 'Informations destinataire requises (prénom et nom)';
+    setErrors(prev => ({ ...prev, exp: e.exp, dest: e.dest }));
+    return !e.exp && !e.dest;
+  };
+
+  const validateStep2 = () => {
+    const e = {};
+    if (flattenSections(sections).every(a => !a.nom?.trim())) e.articles = 'Ajoutez au moins un produit avec un nom';
+    const missing = sections.filter(s => s.type === 'poids'
+      ? !(parseFloat(s.poids) > 0) || !(parseFloat(s.prixKg) > 0)
+      : !(parseFloat(s.prixDirect) > 0));
+    if (missing.length) {
+      e.sectionIds = missing.map(s => s.id);
+      e.articles = (e.articles ? e.articles + ' — ' : '') + 'Le poids (section poids) et le prix taxé (section prix direct) sont obligatoires';
+    }
+    setErrors(prev => ({ ...prev, articles: e.articles, sectionIds: e.sectionIds }));
+    return !e.articles;
+  };
+
   const validate = () => {
     const e = {};
-    if (!form.expediteur?.nom || !form.expediteur?.prenom) e.exp = 'Informations expéditeur requises';
-    if (!form.destinataire?.nom || !form.destinataire?.prenom) e.dest = 'Informations destinataire requises';
-    if (flattenSections(sections).every(a => !a.nom)) e.articles = 'Ajoutez au moins un produit avec un nom';
+    if (!form.expediteur?.nom?.trim() || !form.expediteur?.prenom?.trim()) e.exp = 'Informations expéditeur requises';
+    if (!form.destinataire?.nom?.trim() || !form.destinataire?.prenom?.trim()) e.dest = 'Informations destinataire requises';
+    if (flattenSections(sections).every(a => !a.nom?.trim())) e.articles = 'Ajoutez au moins un produit avec un nom';
     const missing = sections.filter(s => s.type === 'poids'
       ? !(parseFloat(s.poids) > 0) || !(parseFloat(s.prixKg) > 0)
       : !(parseFloat(s.prixDirect) > 0));
@@ -483,7 +524,35 @@ export default function FactureModal({ facture, onClose, onSave, prixKg, devise 
       e.articles = (e.articles ? e.articles + ' — ' : '') + 'Le poids (section poids) et le prix taxé (section prix direct) sont obligatoires';
     }
     setErrors(e);
+    if (e.exp || e.dest) setStep(1);
+    else if (e.articles) setStep(2);
     return Object.keys(e).length === 0;
+  };
+
+  const goToStep = (target) => {
+    if (target === step) return;
+    // Toujours autoriser le retour en arrière sans blocage
+    if (target < step) {
+      setStep(target);
+      return;
+    }
+    // En création, valider l'étape courante avant d'avancer
+    if (!facture) {
+      if (step === 1 && !validateStep1()) return;
+      if (target === 3 && step <= 2) {
+        if (!validateStep1()) { setStep(1); return; }
+        if (!validateStep2()) { setStep(2); return; }
+      }
+    }
+    setStep(target);
+  };
+
+  const handleNext = () => {
+    if (step === 1) {
+      if (validateStep1()) setStep(2);
+    } else if (step === 2) {
+      if (validateStep2()) setStep(3);
+    }
   };
 
   const handleSubmit = () => {
@@ -546,41 +615,39 @@ export default function FactureModal({ facture, onClose, onSave, prixKg, devise 
     const color = isPoids ? '#f59e0b' : '#22c55e';
     const tint = isPoids ? 'rgba(245,158,11,' : 'rgba(34,197,94,';
     const Icon = isPoids ? Scale : Banknote;
-    // Colonnes : Article | Qté | P.U | Total | Supprimer
-    const cols = '3fr 48px 72px 72px 30px';
     const lbl = { fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.03em', whiteSpace: 'nowrap' };
     const sTotal = calcSectionTotal(s);
-    const poidsVal = parseFloat(s.poids) || 0;
-    const prixKgVal = parseFloat(s.prixKg) || 0;
     return (
       <div key={s.id} style={{ border: `1px solid ${tint}0.3)`, borderRadius: 14, overflow: 'hidden', background: 'var(--bg-surface)' }}>
         {/* ── Titre + total + actions ── */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', background: `${tint}0.08)`, borderBottom: `1px solid ${tint}0.18)` }}>
-          <div style={{ width: 30, height: 30, borderRadius: 8, background: color, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <Icon size={15} />
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.25, minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span style={{ fontWeight: 800, fontSize: 13.5 }}>{isPoids ? 'Tarif au poids' : 'Prix direct'}</span>
-              <button
-                type="button"
-                onClick={() => {
-                  const newType = isPoids ? 'direct' : 'poids';
-                  updateSection(s.id, 'type', newType);
-                  if (newType === 'poids' && !s.prixKg) {
-                    updateSection(s.id, 'prixKg', String(globalPrixKg));
-                  }
-                }}
-                className="btn btn-secondary btn-sm"
-                style={{ padding: '2px 8px', fontSize: 10.5, height: 'auto', borderRadius: 6, opacity: 0.9 }}
-                title={isPoids ? 'Passer cette section en Prix direct' : 'Passer cette section en Tarif au poids'}
-              >
-                Passer en {isPoids ? 'Prix direct' : 'Tarif poids'}
-              </button>
+        <div className="fm-sec-header" style={{ background: `${tint}0.08)`, borderBottom: `1px solid ${tint}0.18)` }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 180px' }}>
+            <div style={{ width: 30, height: 30, borderRadius: 8, background: color, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <Icon size={15} />
             </div>
-            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{s.produits.filter(p => p.nom).length} produit(s)</span>
+            <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.25, minWidth: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: 800, fontSize: 13.5 }}>{isPoids ? 'Tarif au poids' : 'Prix direct'}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const newType = isPoids ? 'direct' : 'poids';
+                    updateSection(s.id, 'type', newType);
+                    if (newType === 'poids' && !s.prixKg) {
+                      updateSection(s.id, 'prixKg', String(globalPrixKg));
+                    }
+                  }}
+                  className="btn btn-secondary btn-sm"
+                  style={{ padding: '2px 8px', fontSize: 10.5, height: 'auto', borderRadius: 6, opacity: 0.9 }}
+                  title={isPoids ? 'Passer cette section en Prix direct' : 'Passer cette section en Tarif au poids'}
+                >
+                  Passer en {isPoids ? 'Prix direct' : 'Tarif poids'}
+                </button>
+              </div>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{s.produits.filter(p => p.nom).length} produit(s)</span>
+            </div>
           </div>
-          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, marginLeft: 'auto' }}>
             <span style={{ fontWeight: 900, color, fontFamily: 'var(--font-display)', fontSize: 15 }}>{formatCurrency(sTotal, devise)}</span>
             <button type="button" className="btn-icon" title={s.collapsed ? 'Afficher' : 'Masquer'} onClick={() => updateSection(s.id, 'collapsed', !s.collapsed)}>
               {s.collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
@@ -589,67 +656,49 @@ export default function FactureModal({ facture, onClose, onSave, prixKg, devise 
           </div>
         </div>
 
-        {/* ── Saisie : chips alignés côte-à-côte ── */}
+        {/* ── Saisie : chips adaptatifs ── */}
         <div style={{ padding: '10px 14px', background: `${tint}0.04)`, borderBottom: `1px solid ${tint}0.12)` }}>
           {isPoids ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {/* Ligne chips */}
-              <div style={{ display: 'flex', gap: 8 }}>
-                {/* Chip Prix/kg */}
-                <div style={{
-                  flex: 1, display: 'flex', alignItems: 'center', gap: 6,
-                  background: 'var(--bg-surface)', border: `1.5px solid ${tint}0.3)`,
-                  borderRadius: 10, padding: '8px 12px', minWidth: 0,
-                }}>
-                  <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>1 kg =</span>
-                  <input
-                    type="number" min="0" placeholder="6000" value={s.prixKg}
-                    onChange={e => updateSection(s.id, 'prixKg', e.target.value)}
-                    style={{
-                      flex: 1, minWidth: 0, border: 'none', background: 'transparent',
-                      fontSize: 15, fontWeight: 700, color: 'var(--text)', outline: 'none', textAlign: 'right',
-                    }}
-                  />
-                  <span style={{ fontSize: 11, fontWeight: 700, color, whiteSpace: 'nowrap' }}>{devise}</span>
-                </div>
-                {/* Chip Poids lot */}
-                <div style={{
-                  flex: 1, display: 'flex', alignItems: 'center', gap: 6,
-                  background: 'var(--bg-surface)', minWidth: 0,
-                  border: `1.5px solid ${errors.sectionIds?.includes(s.id) && !(parseFloat(s.poids) > 0) ? 'var(--danger)' : tint + '0.3)'}`,
-                  borderRadius: 10, padding: '8px 12px',
-                }}>
-                  <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>Poids</span>
-                  <input
-                    type="number" min="0" step="0.1" placeholder="0" value={s.poids}
-                    onChange={e => updateSection(s.id, 'poids', e.target.value)}
-                    style={{
-                      flex: 1, minWidth: 0, border: 'none', background: 'transparent',
-                      fontSize: 15, fontWeight: 700, color: 'var(--text)', outline: 'none', textAlign: 'right',
-                    }}
-                  />
-                  <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>kg</span>
-                  <span style={{ color: 'var(--danger)', fontWeight: 900, fontSize: 12 }}>*</span>
-                </div>
+            <div className="fm-sec-chips">
+              {/* Chip Prix/kg */}
+              <div className="fm-sec-chip" style={{ border: `1.5px solid ${tint}0.3)` }}>
+                <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>1 kg =</span>
+                <input
+                  type="number" min="0" inputMode="decimal" placeholder="6000" value={s.prixKg}
+                  onChange={e => updateSection(s.id, 'prixKg', e.target.value)}
+                />
+                <span style={{ fontSize: 11, fontWeight: 700, color, whiteSpace: 'nowrap' }}>{devise}</span>
               </div>
-
+              {/* Chip Poids lot */}
+              <div
+                className="fm-sec-chip"
+                style={{
+                  border: `1.5px solid ${errors.sectionIds?.includes(s.id) && !(parseFloat(s.poids) > 0) ? 'var(--danger)' : tint + '0.3)'}`,
+                }}
+              >
+                <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>Poids</span>
+                <input
+                  type="number" min="0" step="0.1" inputMode="decimal" placeholder="0" value={s.poids}
+                  onChange={e => updateSection(s.id, 'poids', e.target.value)}
+                />
+                <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>kg</span>
+                <span style={{ color: 'var(--danger)', fontWeight: 900, fontSize: 12 }}>*</span>
+              </div>
             </div>
           ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>Prix taxé :</span>
-              <div style={{
-                flex: 1, display: 'flex', alignItems: 'center', gap: 6,
-                background: 'var(--bg-surface)',
-                border: `1.5px solid ${errors.sectionIds?.includes(s.id) && !(parseFloat(s.prixDirect) > 0) ? 'var(--danger)' : '#22c55e'}`,
-                borderRadius: 10, padding: '8px 12px',
-              }}>
+              <div
+                className="fm-sec-chip"
+                style={{
+                  flex: '1 1 180px',
+                  border: `1.5px solid ${errors.sectionIds?.includes(s.id) && !(parseFloat(s.prixDirect) > 0) ? 'var(--danger)' : '#22c55e'}`,
+                }}
+              >
                 <input
-                  type="number" min="0" placeholder={String(calcSectionArticles(s) || 'Montant')} value={s.prixDirect || ''}
+                  type="number" min="0" inputMode="decimal" placeholder={String(calcSectionArticles(s) || 'Montant')} value={s.prixDirect || ''}
                   onChange={e => updateSection(s.id, 'prixDirect', e.target.value)}
-                  style={{
-                    flex: 1, minWidth: 0, border: 'none', background: 'transparent',
-                    fontSize: 15, fontWeight: 700, color: 'var(--text)', outline: 'none',
-                  }}
+                  style={{ textAlign: 'left' }}
                 />
                 <span style={{ fontSize: 11, fontWeight: 700, color: '#22c55e', whiteSpace: 'nowrap' }}>{devise}</span>
                 <span style={{ color: 'var(--danger)', fontWeight: 900, fontSize: 12 }}>*</span>
@@ -658,10 +707,10 @@ export default function FactureModal({ facture, onClose, onSave, prixKg, devise 
           )}
         </div>
 
-        {/* ── Lignes produits ── */}
+        {/* ── Lignes produits (tableau sur desktop, cartes 2 lignes sur mobile) ── */}
         {!s.collapsed && (
-          <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 7 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: cols, gap: 6, alignItems: 'center', paddingBottom: 4 }}>
+          <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="fm-prod-header">
               <span style={lbl}>Article</span>
               <span style={{ ...lbl, textAlign: 'center' }}>Qté</span>
               <span style={{ ...lbl, textAlign: 'right' }}>P.U</span>
@@ -669,23 +718,35 @@ export default function FactureModal({ facture, onClose, onSave, prixKg, devise 
               <span />
             </div>
             {s.produits.map(p => (
-              <div key={p.id} style={{ display: 'grid', gridTemplateColumns: cols, gap: 6, alignItems: 'center' }}>
-                <input className="form-input" placeholder="Produit" value={p.nom}
-                  onChange={e => updateProduit(s.id, p.id, 'nom', e.target.value)}
-                  style={{ padding: '6px 8px', fontSize: 13 }} />
-                <input className="form-input" type="number" min="1" value={p.quantite}
-                  onChange={e => updateProduit(s.id, p.id, 'quantite', e.target.value)}
-                  style={{ padding: '6px 4px', fontSize: 13, textAlign: 'center' }} />
-                <input className="form-input" type="number" min="0" placeholder="0" value={p.prixUnitaire}
-                  onChange={e => updateProduit(s.id, p.id, 'prixUnitaire', e.target.value)}
-                  style={{ padding: '6px 4px', fontSize: 13, textAlign: 'right' }} />
-                <span style={{ textAlign: 'right', fontWeight: 700, fontSize: 12.5, color: isPoids ? 'var(--text-muted)' : 'var(--text)', lineHeight: 1.2 }}>
-                  {formatCurrency(calcProduitAffiche(p), devise)}
-                </span>
-                <button type="button" className="btn-icon danger" onClick={() => removeProduit(s.id, p.id)} title="Supprimer"><Trash2 size={13} /></button>
+              <div key={p.id} className="fm-prod-row">
+                <div className="fm-prod-name-wrap">
+                  <span className="fm-prod-cell-label">Article</span>
+                  <input className="form-input" placeholder="Nom du produit" value={p.nom}
+                    onChange={e => updateProduit(s.id, p.id, 'nom', e.target.value)}
+                    style={{ padding: '7px 10px', fontSize: 13.5, width: '100%' }} />
+                </div>
+                <div className="fm-prod-qte-wrap">
+                  <span className="fm-prod-cell-label">Qté</span>
+                  <input className="form-input" type="number" min="1" inputMode="numeric" value={p.quantite}
+                    onChange={e => updateProduit(s.id, p.id, 'quantite', e.target.value)}
+                    style={{ padding: '7px 6px', fontSize: 13.5, textAlign: 'center', width: '100%' }} />
+                </div>
+                <div className="fm-prod-pu-wrap">
+                  <span className="fm-prod-cell-label">P.U ({devise})</span>
+                  <input className="form-input" type="number" min="0" inputMode="decimal" placeholder="0" value={p.prixUnitaire}
+                    onChange={e => updateProduit(s.id, p.id, 'prixUnitaire', e.target.value)}
+                    style={{ padding: '7px 6px', fontSize: 13.5, textAlign: 'right', width: '100%' }} />
+                </div>
+                <div className="fm-prod-total-wrap" style={{ color: isPoids ? 'var(--text-muted)' : 'var(--text-primary)' }}>
+                  <span className="fm-prod-cell-label">Total</span>
+                  <span>{formatCurrency(calcProduitAffiche(p), devise)}</span>
+                </div>
+                <div className="fm-prod-del-wrap">
+                  <button type="button" className="btn-icon danger" onClick={() => removeProduit(s.id, p.id)} title="Supprimer"><Trash2 size={14} /></button>
+                </div>
               </div>
             ))}
-            <button type="button" className="btn btn-secondary btn-sm" style={{ alignSelf: 'flex-start', marginTop: 4 }} onClick={() => addProduit(s.id)}>
+            <button type="button" className="btn btn-secondary btn-sm" style={{ alignSelf: 'flex-start', marginTop: 2 }} onClick={() => addProduit(s.id)}>
               <Plus size={13} /> Ajouter un article
             </button>
           </div>
@@ -694,402 +755,511 @@ export default function FactureModal({ facture, onClose, onSave, prixKg, devise 
     );
   };
 
+  const selectedVoyageObj = voyages.find(v => v.id === form.voyageId);
+  const totalNbProduits = sections.reduce((t, s) => t + s.produits.filter(p => p.nom?.trim()).length, 0);
+  const stepTitles = [
+    { id: 1, short: 'Clients', full: 'Étape 1/3 · Clients & Voyage' },
+    { id: 2, short: 'Articles', full: 'Étape 2/3 · Articles & Tarifs' },
+    { id: 3, short: 'Paiement', full: 'Étape 3/3 · Paiement & Validation' },
+  ];
+  const currentStepInfo = stepTitles.find(s => s.id === step) || stepTitles[0];
+
   // ─── Rendu principal ───────────────────────────────────────────────────────
   return createPortal(
-    <div className="modal-overlay">
-      <div className="modal" style={{ maxWidth: 820 }}>
-        <div className="modal-header">
-          <h2 className="modal-title">{facture ? 'Modifier la facture' : 'Nouvelle facture'}</h2>
-          <button className="modal-close" onClick={onClose}><X size={15} /></button>
+    <div className="fm-overlay">
+      <div className="fm-modal">
+        {/* ── En-tête fixe + Stepper ── */}
+        <div className="fm-header">
+          <div className="fm-header-top">
+            <div className="fm-title-wrap">
+              <h2 className="fm-title">{facture ? 'Modifier la facture' : 'Nouvelle facture'}</h2>
+              <span className="fm-subtitle">{currentStepInfo.full}</span>
+            </div>
+            <button type="button" className="modal-close" onClick={onClose} aria-label="Fermer"><X size={16} /></button>
+          </div>
+
+          <div className="fm-stepper" role="tablist" aria-label="Étapes de création de facture">
+            {stepTitles.map((st) => {
+              const isActive = step === st.id;
+              const isDone = step > st.id;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => goToStep(st.id)}
+                  className={`fm-step-btn ${isActive ? 'active' : isDone ? 'done' : ''}`}
+                >
+                  <span className="fm-step-num">
+                    {isDone ? <Check size={12} strokeWidth={3} /> : st.id}
+                  </span>
+                  <span className="fm-step-label">{st.short}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {loading ? (
-          <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
-            Chargement...
-          </div>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-
-            {/* N° + Voyage */}
-            <div className="grid-2">
-              <div className="form-group">
-                <label className="form-label">Numéro de facture</label>
-                <input className="form-input" disabled value={form.numero} onChange={e => setForm(f => ({ ...f, numero: e.target.value }))} />
-              </div>
-              <div className="form-group">
-                <label className="form-label">Voyage associé</label>
-                <select
-                  className="form-input form-select"
-                  value={form.voyageId}
-                  onChange={e => setForm(f => ({ ...f, voyageId: e.target.value }))}
-                  disabled={user?.role === 'employee' || !!defaultVoyageId}
-                >
-                  <option value="">Aucun voyage</option>
-                  {voyages.map(v => {
-                    const dateStr = v.dateDepart ? formatDate(v.dateDepart) : '';
-                    const label = dateStr ? `${v.nom} (${dateStr})` : v.nom;
-                    return <option key={v.id} value={v.id}>{label}</option>;
-                  })}
-                </select>
-              </div>
+        {/* ── Corps défilant unique ── */}
+        <div className="fm-body" ref={bodyRef}>
+          {loading ? (
+            <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
+              Chargement...
             </div>
-
-            {/* Recherche client */}
-            <div className="info-box" style={{ position: 'relative' }}>
-              <div className="flex items-center justify-between" style={{ marginBottom: 12 }}>
-                <div className="flex items-center gap-2">
-                  <Search size={14} style={{ color: 'var(--text-muted)' }} />
-                  <span className="section-label" style={{ margin: 0 }}>Recherche client existant</span>
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${clientTarget === 'expediteur' ? 'btn-primary' : 'btn-secondary'}`}
-                    onClick={() => openClientSearch('expediteur')}
-                  >
-                    Pour expéditeur
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${clientTarget === 'destinataire' ? 'btn-primary' : 'btn-secondary'}`}
-                    onClick={() => openClientSearch('destinataire')}
-                  >
-                    Pour destinataire
-                  </button>
-                </div>
-              </div>
-              <div style={{ position: 'relative' }}>
-                <input
-                  ref={searchRef}
-                  className="form-input"
-                  placeholder="Tapez un nom ou téléphone..."
-                  value={clientSearch}
-                  onChange={e => setClientSearch(e.target.value)}
-                />
-                {showClientDropdown && clientResults.length > 0 && (
-                  <div style={{
-                    position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0,
-                    background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)',
-                    borderRadius: 10, zIndex: 100, boxShadow: 'var(--shadow-lg)', overflow: 'hidden',
-                  }}>
-                    {clientResults.map(c => (
-                      <div
-                        key={c.id}
-                        onClick={() => selectClient(c)}
-                        style={{ padding: '10px 14px', cursor: 'pointer', fontSize: 13.5, display: 'flex', gap: 12, alignItems: 'center', transition: 'background 0.12s' }}
-                        onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-card)'}
-                        onMouseLeave={e => e.currentTarget.style.background = ''}
+          ) : (
+            <>
+              {/* ═══════════════ ÉTAPE 1 : CLIENTS & VOYAGE ═══════════════ */}
+              {step === 1 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  {/* N° + Voyage */}
+                  <div className="grid-2" style={{ gap: 12 }}>
+                    <div className="form-group">
+                      <label className="form-label">Numéro de facture</label>
+                      <input className="form-input" disabled value={form.numero} onChange={e => setForm(f => ({ ...f, numero: e.target.value }))} />
+                    </div>
+                    <div className="form-group">
+                      <label className="form-label">Voyage associé</label>
+                      <select
+                        className="form-input form-select"
+                        value={form.voyageId}
+                        onChange={e => setForm(f => ({ ...f, voyageId: e.target.value }))}
+                        disabled={user?.role === 'employee' || !!defaultVoyageId}
                       >
-                        <div style={{
-                          width: 30, height: 30, borderRadius: 8,
-                          background: 'var(--brand-muted)', color: 'var(--brand)',
-                          display: 'flex', alignItems: 'center', justifyContent: 'center',
-                          fontSize: 11, fontWeight: 800,
-                        }}>
-                          {c.prenom?.[0]}{c.nom?.[0]}
-                        </div>
-                        <span style={{ fontWeight: 600 }}>{c.prenom} {c.nom}</span>
-                        <span style={{ color: 'var(--text-muted)' }}>{c.telephone}</span>
+                        <option value="">Aucun voyage</option>
+                        {voyages.map(v => {
+                          const dateStr = v.dateDepart ? formatDate(v.dateDepart) : '';
+                          const label = dateStr ? `${v.nom} (${dateStr})` : v.nom;
+                          return <option key={v.id} value={v.id}>{label}</option>;
+                        })}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Recherche client */}
+                  <div className="info-box" style={{ position: 'relative' }}>
+                    <div className="fm-search-head">
+                      <div className="flex items-center gap-2">
+                        <Search size={14} style={{ color: 'var(--text-muted)' }} />
+                        <span className="section-label" style={{ margin: 0 }}>Recherche client existant</span>
                       </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Expéditeur + Destinataire */}
-            <div className="grid-2" style={{ gap: 20 }}>
-              <div>
-                <SectionHead Icon={Send} label="Expéditeur" color="var(--brand)" />
-                {errors.exp && <div className="alert alert-error" style={{ marginBottom: 12, padding: '8px 12px', fontSize: 12 }}>{errors.exp}</div>}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div className="grid-2">
-                    <div className="form-group">
-                      <label className="form-label">Prénom *</label>
-                      <input className="form-input" value={form.expediteur?.prenom || ''} onChange={e => updateExp('prenom', e.target.value)} />
+                      <div className="fm-search-targets">
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${clientTarget === 'expediteur' ? 'btn-primary' : 'btn-secondary'}`}
+                          onClick={() => openClientSearch('expediteur')}
+                        >
+                          Pour expéditeur
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${clientTarget === 'destinataire' ? 'btn-primary' : 'btn-secondary'}`}
+                          onClick={() => openClientSearch('destinataire')}
+                        >
+                          Pour destinataire
+                        </button>
+                      </div>
                     </div>
-                    <div className="form-group">
-                      <label className="form-label">Nom *</label>
-                      <input className="form-input" value={form.expediteur?.nom || ''} onChange={e => updateExp('nom', e.target.value)} />
-                    </div>
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">Téléphone</label>
-                    <div style={{ display: 'flex' }}>
-                      <select
-                        className="form-input"
-                        style={{ width: '90px', borderRight: 'none', borderTopRightRadius: 0, borderBottomRightRadius: 0, background: 'var(--bg-surface)', paddingLeft: 8 }}
-                        value={extractPhoneParts(form.expediteur?.telephone).prefix}
-                        onChange={e => updateExp('telephone', e.target.value + extractPhoneParts(form.expediteur?.telephone).number)}
-                      >
-                        <option value="+221">+221</option>
-                        <option value="+269">+269</option>
-                        <option value="+33">+33</option>
-                      </select>
+                    <div style={{ position: 'relative' }}>
                       <input
+                        ref={searchRef}
                         className="form-input"
-                        style={{ flex: 1, borderTopLeftRadius: 0, borderBottomLeftRadius: 0 }}
-                        value={extractPhoneParts(form.expediteur?.telephone).number}
-                        onChange={e => updateExp('telephone', extractPhoneParts(form.expediteur?.telephone).prefix + e.target.value.replace(/\D/g, ''))}
-                        placeholder="Numéro sans le code"
+                        placeholder={`Rechercher (${clientTarget === 'expediteur' ? 'Expéditeur' : 'Destinataire'}) : nom ou téléphone...`}
+                        value={clientSearch}
+                        onChange={e => setClientSearch(e.target.value)}
                       />
+                      {showClientDropdown && clientResults.length > 0 && (
+                        <div style={{
+                          position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0,
+                          background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)',
+                          borderRadius: 10, zIndex: 100, boxShadow: 'var(--shadow-lg)', overflow: 'hidden',
+                        }}>
+                          {clientResults.map(c => (
+                            <div
+                              key={c.id}
+                              onClick={() => selectClient(c)}
+                              style={{ padding: '10px 14px', cursor: 'pointer', fontSize: 13.5, display: 'flex', gap: 12, alignItems: 'center', transition: 'background 0.12s' }}
+                              onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-card)'}
+                              onMouseLeave={e => e.currentTarget.style.background = ''}
+                            >
+                              <div style={{
+                                width: 30, height: 30, borderRadius: 8, flexShrink: 0,
+                                background: 'var(--brand-muted)', color: 'var(--brand)',
+                                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                fontSize: 11, fontWeight: 800,
+                              }}>
+                                {c.prenom?.[0]}{c.nom?.[0]}
+                              </div>
+                              <span style={{ fontWeight: 600 }}>{c.prenom} {c.nom}</span>
+                              <span style={{ color: 'var(--text-muted)', marginLeft: 'auto', fontSize: 12 }}>{c.telephone}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Expéditeur + Destinataire */}
+                  <div className="grid-2" style={{ gap: 14 }}>
+                    <div className="fm-client-card">
+                      <SectionHead Icon={Send} label="Expéditeur" color="var(--brand)" />
+                      {errors.exp && <div className="alert alert-error" style={{ marginBottom: 12, padding: '8px 12px', fontSize: 12 }}>{errors.exp}</div>}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        <div className="grid-2" style={{ gap: 10 }}>
+                          <div className="form-group">
+                            <label className="form-label">Prénom *</label>
+                            <input className="form-input" value={form.expediteur?.prenom || ''} onChange={e => updateExp('prenom', e.target.value)} />
+                          </div>
+                          <div className="form-group">
+                            <label className="form-label">Nom *</label>
+                            <input className="form-input" value={form.expediteur?.nom || ''} onChange={e => updateExp('nom', e.target.value)} />
+                          </div>
+                        </div>
+                        <div className="form-group">
+                          <label className="form-label">Téléphone</label>
+                          <div className="fm-phone-row">
+                            <select
+                              className="form-input fm-phone-prefix"
+                              value={extractPhoneParts(form.expediteur?.telephone).prefix}
+                              onChange={e => updateExp('telephone', e.target.value + extractPhoneParts(form.expediteur?.telephone).number)}
+                            >
+                              <option value="+221">+221</option>
+                              <option value="+269">+269</option>
+                              <option value="+33">+33</option>
+                            </select>
+                            <input
+                              className="form-input fm-phone-input"
+                              inputMode="tel"
+                              value={extractPhoneParts(form.expediteur?.telephone).number}
+                              onChange={e => updateExp('telephone', extractPhoneParts(form.expediteur?.telephone).prefix + e.target.value.replace(/\D/g, ''))}
+                              placeholder="Numéro sans le code"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="fm-client-card">
+                      <SectionHead Icon={Package} label="Destinataire" color="var(--info)" />
+                      {errors.dest && <div className="alert alert-error" style={{ marginBottom: 12, padding: '8px 12px', fontSize: 12 }}>{errors.dest}</div>}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        <div className="grid-2" style={{ gap: 10 }}>
+                          <div className="form-group">
+                            <label className="form-label">Prénom *</label>
+                            <input className="form-input" value={form.destinataire?.prenom || ''} onChange={e => updateDest('prenom', e.target.value)} />
+                          </div>
+                          <div className="form-group">
+                            <label className="form-label">Nom *</label>
+                            <input className="form-input" value={form.destinataire?.nom || ''} onChange={e => updateDest('nom', e.target.value)} />
+                          </div>
+                        </div>
+                        <div className="form-group">
+                          <label className="form-label">Téléphone</label>
+                          <div className="fm-phone-row">
+                            <select
+                              className="form-input fm-phone-prefix"
+                              value={extractPhoneParts(form.destinataire?.telephone).prefix}
+                              onChange={e => updateDest('telephone', e.target.value + extractPhoneParts(form.destinataire?.telephone).number)}
+                            >
+                              <option value="+221">+221</option>
+                              <option value="+269">+269</option>
+                              <option value="+33">+33</option>
+                            </select>
+                            <input
+                              className="form-input fm-phone-input"
+                              inputMode="tel"
+                              value={extractPhoneParts(form.destinataire?.telephone).number}
+                              onChange={e => updateDest('telephone', extractPhoneParts(form.destinataire?.telephone).prefix + e.target.value.replace(/\D/g, ''))}
+                              placeholder="Numéro sans le code"
+                            />
+                          </div>
+                          {/* Bouton 2e numéro */}
+                          {!form.destinataire?.telephone2 ? (
+                            <button
+                              type="button"
+                              onClick={() => updateDest('telephone2', '+221')}
+                              style={{
+                                marginTop: 8, background: 'none', border: 'none', padding: 0,
+                                fontSize: 12.5, color: 'var(--info)', fontWeight: 600, cursor: 'pointer',
+                                display: 'flex', alignItems: 'center', gap: 4,
+                              }}
+                            >
+                              <Plus size={12} /> Ajouter un 2ᵉ numéro
+                            </button>
+                          ) : (
+                            <div style={{ marginTop: 8 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                                <span style={{ fontSize: 11.5, color: 'var(--text-muted)', fontWeight: 600 }}>2ᵉ numéro</span>
+                                <button
+                                  type="button"
+                                  onClick={() => updateDest('telephone2', '')}
+                                  style={{ background: 'none', border: 'none', padding: 0, fontSize: 11.5, color: 'var(--danger)', cursor: 'pointer', fontWeight: 600 }}
+                                >
+                                  Supprimer
+                                </button>
+                              </div>
+                              <div className="fm-phone-row">
+                                <select
+                                  className="form-input fm-phone-prefix"
+                                  value={extractPhoneParts(form.destinataire?.telephone2).prefix}
+                                  onChange={e => updateDest('telephone2', e.target.value + extractPhoneParts(form.destinataire?.telephone2).number)}
+                                >
+                                  <option value="+221">+221</option>
+                                  <option value="+269">+269</option>
+                                  <option value="+33">+33</option>
+                                </select>
+                                <input
+                                  className="form-input fm-phone-input"
+                                  inputMode="tel"
+                                  value={extractPhoneParts(form.destinataire?.telephone2).number}
+                                  onChange={e => updateDest('telephone2', extractPhoneParts(form.destinataire?.telephone2).prefix + e.target.value.replace(/\D/g, ''))}
+                                  placeholder="2ᵉ numéro sans le code"
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-              <div>
-                <SectionHead Icon={Package} label="Destinataire" color="var(--info)" />
-                {errors.dest && <div className="alert alert-error" style={{ marginBottom: 12, padding: '8px 12px', fontSize: 12 }}>{errors.dest}</div>}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div className="grid-2">
-                    <div className="form-group">
-                      <label className="form-label">Prénom *</label>
-                      <input className="form-input" value={form.destinataire?.prenom || ''} onChange={e => updateDest('prenom', e.target.value)} />
+              )}
+
+              {/* ═══════════════ ÉTAPE 2 : ARTICLES & TARIFICATION ═══════════════ */}
+              {step === 2 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                  <SectionHead Icon={Package} label="Articles & Tarification" color="var(--warning)" />
+
+                  {errors.articles && <div className="alert alert-error">{errors.articles}</div>}
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    {sections.map(renderSection)}
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginTop: 4 }}>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => addSection('poids')}>
+                        <Scale size={13} /> Section tarif poids
+                      </button>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => addSection('direct')}>
+                        <Banknote size={13} /> Section prix direct
+                      </button>
                     </div>
-                    <div className="form-group">
-                      <label className="form-label">Nom *</label>
-                      <input className="form-input" value={form.destinataire?.nom || ''} onChange={e => updateDest('nom', e.target.value)} />
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', background: 'var(--brand-muted)', borderRadius: 12, border: '1px solid rgba(99,102,241,0.25)', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)' }}>Total articles : {formatCurrency(totalArticles, devise)}</span>
+                      <Layers size={14} style={{ color: 'var(--brand)' }} />
+                      <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-secondary)' }}>Total facture :</span>
+                      <span style={{ fontSize: 17, fontWeight: 900, color: 'var(--brand)', fontFamily: 'var(--font-display)' }}>{formatCurrency(montantTotal, devise)}</span>
                     </div>
                   </div>
-                  <div className="form-group">
-                    <label className="form-label">Téléphone</label>
-                    <div style={{ display: 'flex' }}>
-                      <select
-                        className="form-input"
-                        style={{ width: '90px', borderRight: 'none', borderTopRightRadius: 0, borderBottomRightRadius: 0, background: 'var(--bg-surface)', paddingLeft: 8 }}
-                        value={extractPhoneParts(form.destinataire?.telephone).prefix}
-                        onChange={e => updateDest('telephone', e.target.value + extractPhoneParts(form.destinataire?.telephone).number)}
-                      >
-                        <option value="+221">+221</option>
-                        <option value="+269">+269</option>
-                        <option value="+33">+33</option>
-                      </select>
-                      <input
-                        className="form-input"
-                        style={{ flex: 1, borderTopLeftRadius: 0, borderBottomLeftRadius: 0 }}
-                        value={extractPhoneParts(form.destinataire?.telephone).number}
-                        onChange={e => updateDest('telephone', extractPhoneParts(form.destinataire?.telephone).prefix + e.target.value.replace(/\D/g, ''))}
-                        placeholder="Numéro sans le code"
-                      />
+
+                  {/* Récap par section */}
+                  {sections.length > 1 && (
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      {sections.map(s => {
+                        const isP = s.type === 'poids';
+                        const Ic = isP ? Scale : Banknote;
+                        return (
+                          <div key={s.id} style={{
+                            display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600,
+                            background: isP ? 'rgba(245,158,11,0.1)' : 'rgba(34,197,94,0.1)', color: isP ? '#f59e0b' : '#22c55e',
+                            border: `1px solid ${isP ? 'rgba(245,158,11,0.25)' : 'rgba(34,197,94,0.25)'}`
+                          }}>
+                            <Ic size={12} />
+                            {isP ? `${formatCurrency(s.prixKg || 0, devise)}/kg` : 'Prix direct'} · {formatCurrency(calcSectionTotal(s), devise)}
+                          </div>
+                        );
+                      })}
                     </div>
-                    {/* Bouton 2e numéro */}
-                    {!form.destinataire?.telephone2 ? (
-                      <button
-                        type="button"
-                        onClick={() => updateDest('telephone2', '+221')}
-                        style={{
-                          marginTop: 6, background: 'none', border: 'none', padding: 0,
-                          fontSize: 12, color: 'var(--info)', fontWeight: 600, cursor: 'pointer',
-                          display: 'flex', alignItems: 'center', gap: 4,
-                        }}
-                      >
-                        <Plus size={12} /> Ajouter un 2ᵉ numéro
-                      </button>
-                    ) : (
-                      <div style={{ marginTop: 6 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-                          <span style={{ fontSize: 11.5, color: 'var(--text-muted)', fontWeight: 600 }}>2ᵉ numéro</span>
-                          <button
-                            type="button"
-                            onClick={() => updateDest('telephone2', '')}
-                            style={{ background: 'none', border: 'none', padding: 0, fontSize: 11, color: 'var(--danger)', cursor: 'pointer', fontWeight: 600 }}
-                          >
-                            Supprimer
-                          </button>
+                  )}
+                </div>
+              )}
+
+              {/* ═══════════════ ÉTAPE 3 : PAIEMENT & VALIDATION ═══════════════ */}
+              {step === 3 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  {/* Mini récapitulatif avec retour rapide */}
+                  <div className="fm-recap-card">
+                    <div className="fm-recap-row">
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                          {form.numero || 'Facture'} {selectedVoyageObj ? `· ${selectedVoyageObj.nom}` : ''}
                         </div>
-                        <div style={{ display: 'flex' }}>
-                          <select
-                            className="form-input"
-                            style={{ width: '90px', borderRight: 'none', borderTopRightRadius: 0, borderBottomRightRadius: 0, background: 'var(--bg-surface)', paddingLeft: 8 }}
-                            value={extractPhoneParts(form.destinataire?.telephone2).prefix}
-                            onChange={e => updateDest('telephone2', e.target.value + extractPhoneParts(form.destinataire?.telephone2).number)}
-                          >
-                            <option value="+221">+221</option>
-                            <option value="+269">+269</option>
-                            <option value="+33">+33</option>
-                          </select>
+                        <div style={{ fontWeight: 700, color: 'var(--text-primary)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {form.expediteur?.prenom} {form.expediteur?.nom} ➔ {form.destinataire?.prenom} {form.destinataire?.nom}
+                        </div>
+                      </div>
+                      <button type="button" className="fm-recap-edit" onClick={() => setStep(1)}>Modifier</button>
+                    </div>
+                    <div style={{ height: 1, background: 'var(--border-subtle)' }} />
+                    <div className="fm-recap-row">
+                      <div>
+                        <span style={{ color: 'var(--text-muted)', fontSize: 12.5 }}>{totalNbProduits} produit(s) · </span>
+                        <strong style={{ color: 'var(--brand)', fontFamily: 'var(--font-display)', fontSize: 15 }}>
+                          {formatCurrency(montantTotal, devise)}
+                        </strong>
+                      </div>
+                      <button type="button" className="fm-recap-edit" onClick={() => setStep(2)}>Modifier</button>
+                    </div>
+                  </div>
+
+                  {/* Paiement */}
+                  <div className="info-box">
+                    <SectionHead Icon={CreditCard} label="Paiement" color="var(--success)" />
+                    <div className="grid-2" style={{ gap: 14 }}>
+                      <div className="form-group">
+                        <label className="form-label">Mode de paiement</label>
+                        <select className="form-input form-select" value={form.modePaiement} onChange={e => setForm(f => ({ ...f, modePaiement: e.target.value }))}>
+                          {MODES_PAIEMENT.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
+                        </select>
+                      </div>
+                      <div className="form-group">
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                          <label className="form-label" style={{ margin: 0 }}>Montant payé ({devise})</label>
+                          {montantTotal > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handlePaye(String(montantTotal))}
+                              style={{ background: 'var(--brand-muted)', color: 'var(--brand)', border: 'none', borderRadius: 6, padding: '2px 8px', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              Tout payer
+                            </button>
+                          )}
+                        </div>
+                        <input className="form-input" type="number" min="0" inputMode="decimal" value={form.montantPaye} onChange={e => handlePaye(e.target.value)} />
+                      </div>
+                    </div>
+
+                    <div style={{ marginTop: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', background: 'var(--bg-card)', borderRadius: 10, border: '1px solid var(--border-default)' }}>
+                      <span style={{ color: 'var(--text-secondary)', fontSize: 13 }}>Total facture</span>
+                      <span style={{ fontFamily: 'var(--font-display)', fontSize: 20, fontWeight: 800, color: 'var(--brand)' }}>
+                        {formatCurrency(montantTotal, devise)}
+                      </span>
+                    </div>
+
+                    {/* Reste à payer */}
+                    {montantTotal - (parseFloat(form.montantPaye) || 0) > 0 && (
+                      <div style={{ marginTop: 8 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '9px 16px', background: 'var(--danger-muted)', borderRadius: 10 }}>
+                          <span style={{ color: 'var(--danger)', fontSize: 13 }}>Reste à payer</span>
+                          <span style={{ fontWeight: 700, color: 'var(--danger)', fontSize: 14 }}>{formatCurrency(montantTotal - (parseFloat(form.montantPaye) || 0), devise)}</span>
+                        </div>
+                        <div className="form-group" style={{ marginTop: 12 }}>
+                          <label className="form-label">Date d'échéance de paiement</label>
                           <input
+                            type="date"
                             className="form-input"
-                            style={{ flex: 1, borderTopLeftRadius: 0, borderBottomLeftRadius: 0 }}
-                            value={extractPhoneParts(form.destinataire?.telephone2).number}
-                            onChange={e => updateDest('telephone2', extractPhoneParts(form.destinataire?.telephone2).prefix + e.target.value.replace(/\D/g, ''))}
-                            placeholder="2ᵉ numéro sans le code"
+                            value={form.dateLimite || ''}
+                            onChange={e => setForm(f => ({ ...f, dateLimite: e.target.value }))}
                           />
                         </div>
                       </div>
                     )}
-                  </div>
-                </div>
-              </div>
-            </div>
 
-            {/* ═══ Articles & Tarification ═════════════════════════════════════ */}
-            <div>
-              <SectionHead Icon={Package} label="Articles & Tarification" color="var(--warning)" />
-
-              {errors.articles && <div className="alert alert-error" style={{ marginBottom: 12 }}>{errors.articles}</div>}
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {sections.map(renderSection)}
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginTop: 12 }}>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => addSection('poids')}>
-                    <Scale size={13} /> Section tarif poids
-                  </button>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => addSection('direct')}>
-                    <Banknote size={13} /> Section prix direct
-                  </button>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 20px', background: 'var(--brand-muted)', borderRadius: 12, border: '1px solid rgba(99,102,241,0.25)' }}>
-                  <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-muted)' }}>Total articles : {formatCurrency(totalArticles, devise)}</span>
-                  <Layers size={15} style={{ color: 'var(--brand)' }} />
-                  <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-secondary)' }}>Total facture :</span>
-                  <span style={{ fontSize: 18, fontWeight: 900, color: 'var(--brand)', fontFamily: 'var(--font-display)' }}>{formatCurrency(montantTotal, devise)}</span>
-                </div>
-              </div>
-
-              {/* Récap par section */}
-              {sections.length > 1 && (
-                <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-                  {sections.map(s => {
-                    const isP = s.type === 'poids';
-                    const Ic = isP ? Scale : Banknote;
-                    return (
-                      <div key={s.id} style={{
-                        display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 8, fontSize: 12, fontWeight: 600,
-                        background: isP ? 'rgba(245,158,11,0.1)' : 'rgba(34,197,94,0.1)', color: isP ? '#f59e0b' : '#22c55e',
-                        border: `1px solid ${isP ? 'rgba(245,158,11,0.25)' : 'rgba(34,197,94,0.25)'}`
-                      }}>
-                        <Ic size={12} />
-                        {isP ? `${formatCurrency(s.prixKg || 0, devise)}/kg` : 'Prix direct'} · {formatCurrency(calcSectionTotal(s), devise)}
+                    {/* Monnaie à rendre */}
+                    {(parseFloat(form.montantPaye) || 0) - montantTotal > 0 && (
+                      <div style={{ marginTop: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '9px 16px', background: 'var(--success-muted)', borderRadius: 10, border: '1px solid var(--success)' }}>
+                        <span style={{ color: 'var(--success)', fontSize: 13, fontWeight: 600 }}>À rendre (monnaie)</span>
+                        <span style={{ fontWeight: 800, color: 'var(--success)', fontSize: 15 }}>{formatCurrency((parseFloat(form.montantPaye) || 0) - montantTotal, devise)}</span>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* ═══ Paiement ════════════════════════════════════════════════════ */}
-            <div className="info-box">
-              <SectionHead Icon={CreditCard} label="Paiement" color="var(--success)" />
-              <div className="grid-2" style={{ gap: 16 }}>
-                <div className="form-group">
-                  <label className="form-label">Mode de paiement</label>
-                  <select className="form-input form-select" value={form.modePaiement} onChange={e => setForm(f => ({ ...f, modePaiement: e.target.value }))}>
-                    {MODES_PAIEMENT.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
-                  </select>
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Montant payé ({devise})</label>
-                  <input className="form-input" type="number" min="0" value={form.montantPaye} onChange={e => handlePaye(e.target.value)} />
-                </div>
-              </div>
-
-              <div style={{ marginTop: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', background: 'var(--bg-card)', borderRadius: 10, border: '1px solid var(--border-default)' }}>
-                <span style={{ color: 'var(--text-secondary)', fontSize: 13 }}>Total facture</span>
-                <span style={{ fontFamily: 'var(--font-display)', fontSize: 20, fontWeight: 800, color: 'var(--brand)' }}>
-                  {formatCurrency(montantTotal, devise)}
-                </span>
-              </div>
-
-              {/* Reste à payer */}
-              {montantTotal - (parseFloat(form.montantPaye) || 0) > 0 && (
-                <div style={{ marginTop: 8 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '9px 16px', background: 'var(--danger-muted)', borderRadius: 10 }}>
-                    <span style={{ color: 'var(--danger)', fontSize: 13 }}>Reste à payer</span>
-                    <span style={{ fontWeight: 700, color: 'var(--danger)', fontSize: 14 }}>{formatCurrency(montantTotal - (parseFloat(form.montantPaye) || 0), devise)}</span>
-                  </div>
-                  <div className="form-group" style={{ marginTop: 12 }}>
-                    <label className="form-label">Date d'échéance de paiement</label>
-                    <input
-                      type="date"
-                      className="form-input"
-                      value={form.dateLimite || ''}
-                      onChange={e => setForm(f => ({ ...f, dateLimite: e.target.value }))}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Monnaie à rendre */}
-              {(parseFloat(form.montantPaye) || 0) - montantTotal > 0 && (
-                <div style={{ marginTop: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '9px 16px', background: 'var(--success-muted)', borderRadius: 10, border: '1px solid var(--success)' }}>
-                  <span style={{ color: 'var(--success)', fontSize: 13, fontWeight: 600 }}>À rendre (monnaie)</span>
-                  <span style={{ fontWeight: 800, color: 'var(--success)', fontSize: 15 }}>{formatCurrency((parseFloat(form.montantPaye) || 0) - montantTotal, devise)}</span>
-                </div>
-              )}
-
-              {/* Payer aux Comores */}
-              <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 12, padding: '14px', background: 'var(--bg-surface)', borderRadius: 10, border: '1px solid var(--border-subtle)' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none', fontWeight: 600, fontSize: 13.5 }}>
-                  <input
-                    type="checkbox"
-                    checked={!!form.payerComores}
-                    onChange={e => {
-                      const checked = e.target.checked;
-                      const remaining = Math.max(0, montantTotal - (parseFloat(form.montantPaye) || 0));
-                      setForm(f => ({
-                        ...f,
-                        payerComores: checked ? 1 : 0,
-                        montantComores: checked ? String(remaining) : '0'
-                      }));
-                    }}
-                    style={{ width: 16, height: 16, cursor: 'pointer', accentColor: 'var(--brand)' }}
-                  />
-                  <span style={{ color: 'var(--text-primary)' }}>Payer le reste aux Comores</span>
-                </label>
-
-                {!!form.payerComores && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4, paddingTop: 10, borderTop: '1px solid var(--border-subtle)' }}>
-                    <div className="form-group">
-                      <label className="form-label" style={{ fontSize: 11, fontWeight: 700 }}>Montant à payer aux Comores ({devise})</label>
-                      <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-                        <input
-                          type="text"
-                          className="form-input"
-                          value={form.montantComores}
-                          onChange={e => {
-                            const val = e.target.value;
-                            if (val === '' || /^[0-9]*\.?[0-9]*$/.test(val)) {
-                              setForm(f => ({ ...f, montantComores: val }));
-                            }
-                          }}
-                          style={{ paddingRight: 60 }}
-                        />
-                        <span style={{ position: 'absolute', right: 14, color: 'var(--text-muted)', fontSize: 12, fontWeight: 700 }}>
-                          {devise}
-                        </span>
-                      </div>
-                    </div>
-
-                    {devise !== 'KMF' && (
-                      <>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', background: 'var(--brand-muted)', borderRadius: 8, border: '1px solid rgba(99,102,241,0.15)', gap: 10 }}>
-                          <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>Equivalent en Franc Comorien (KMF)</span>
-                          <strong style={{ fontSize: 14, color: 'var(--brand)', fontFamily: 'var(--font-display)', whiteSpace: 'nowrap' }}>
-                            {formatCurrency(convertCurrency(parseFloat(form.montantComores) || 0, devise, 'KMF'), 'KMF')}
-                          </strong>
-                        </div>
-                        <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0 }}>
-                          Taux de conversion appliqué : 1 {devise} = {convertCurrency(1, devise, 'KMF').toFixed(2)} KMF
-                        </p>
-                      </>
                     )}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
 
+                    {/* Payer aux Comores */}
+                    <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 12, padding: '14px', background: 'var(--bg-surface)', borderRadius: 10, border: '1px solid var(--border-subtle)' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', userSelect: 'none', fontWeight: 600, fontSize: 13.5 }}>
+                        <input
+                          type="checkbox"
+                          checked={!!form.payerComores}
+                          onChange={e => {
+                            const checked = e.target.checked;
+                            const remaining = Math.max(0, montantTotal - (parseFloat(form.montantPaye) || 0));
+                            setForm(f => ({
+                              ...f,
+                              payerComores: checked ? 1 : 0,
+                              montantComores: checked ? String(remaining) : '0'
+                            }));
+                          }}
+                          style={{ width: 18, height: 18, cursor: 'pointer', accentColor: 'var(--brand)', flexShrink: 0 }}
+                        />
+                        <span style={{ color: 'var(--text-primary)' }}>Payer le reste aux Comores</span>
+                      </label>
+
+                      {!!form.payerComores && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4, paddingTop: 10, borderTop: '1px solid var(--border-subtle)' }}>
+                          <div className="form-group">
+                            <label className="form-label" style={{ fontSize: 11, fontWeight: 700 }}>Montant à payer aux Comores ({devise})</label>
+                            <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                className="form-input"
+                                value={form.montantComores}
+                                onChange={e => {
+                                  const val = e.target.value;
+                                  if (val === '' || /^[0-9]*\.?[0-9]*$/.test(val)) {
+                                    setForm(f => ({ ...f, montantComores: val }));
+                                  }
+                                }}
+                                style={{ paddingRight: 60 }}
+                              />
+                              <span style={{ position: 'absolute', right: 14, color: 'var(--text-muted)', fontSize: 12, fontWeight: 700 }}>
+                                {devise}
+                              </span>
+                            </div>
+                          </div>
+
+                          {devise !== 'KMF' && (
+                            <>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', background: 'var(--brand-muted)', borderRadius: 8, border: '1px solid rgba(99,102,241,0.15)', gap: 10, flexWrap: 'wrap' }}>
+                                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>Équivalent en Franc Comorien (KMF)</span>
+                                <strong style={{ fontSize: 14, color: 'var(--brand)', fontFamily: 'var(--font-display)', whiteSpace: 'nowrap' }}>
+                                  {formatCurrency(convertCurrency(parseFloat(form.montantComores) || 0, devise, 'KMF'), 'KMF')}
+                                </strong>
+                              </div>
+                              <p style={{ fontSize: 11, color: 'var(--text-muted)', margin: 0 }}>
+                                Taux de conversion appliqué : 1 {devise} = {convertCurrency(1, devise, 'KMF').toFixed(2)} KMF
+                              </p>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* ── Pied de page fixe ── */}
         {!loading && (
-          <div className="modal-footer">
-            <button className="btn btn-secondary" onClick={onClose} disabled={saving}>Annuler</button>
-            <button className="btn btn-primary" onClick={handleSubmit} disabled={saving} style={{ opacity: saving ? 0.7 : 1 }}>
-              {saving ? 'Enregistrement en cours...' : (facture ? 'Enregistrer les modifications' : 'Créer la facture')}
-            </button>
+          <div className="fm-footer">
+            <div className="fm-footer-total">
+              <span className="fm-footer-total-label">Total facture</span>
+              <span className="fm-footer-total-val">{formatCurrency(montantTotal, devise)}</span>
+            </div>
+
+            <div className="fm-footer-actions">
+              {step === 1 ? (
+                <button type="button" className="fm-btn fm-btn-secondary" onClick={onClose} disabled={saving}>
+                  Annuler
+                </button>
+              ) : (
+                <button type="button" className="fm-btn fm-btn-secondary" onClick={() => setStep(s => Math.max(1, s - 1))} disabled={saving}>
+                  <ArrowLeft size={15} /> Retour
+                </button>
+              )}
+
+              {step < 3 ? (
+                <button type="button" className="fm-btn fm-btn-primary" onClick={handleNext}>
+                  Suivant <ArrowRight size={15} />
+                </button>
+              ) : (
+                <button type="button" className="fm-btn fm-btn-primary" onClick={handleSubmit} disabled={saving}>
+                  {saving ? 'Enregistrement...' : (facture ? 'Enregistrer' : 'Créer la facture')}
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>

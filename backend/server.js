@@ -1029,7 +1029,7 @@ async function runRemindersForBoutique(boutiqueId) {
 
     try {
       // Check connection status using manager
-      const waStatus = whatsappManager.getStatus(boutiqueId);
+      const waStatus = await whatsappManager.getStatus(boutiqueId);
       if (waStatus.status === 'CONNECTED') {
         await whatsappManager.sendText(boutiqueId, phone, messageText);
         await pool.query('UPDATE factures SET rappelAutomatiqueSent = 1 WHERE id = ?', [facture.id]);

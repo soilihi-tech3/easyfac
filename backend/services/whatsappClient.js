@@ -41,11 +41,17 @@ class WhatsAppManager {
     // 1. Si le client existe déjà et est en cours d'utilisation valide
     if (this.clients.has(boutiqueId)) {
       const existing = this.clients.get(boutiqueId);
-      // Si l'état est dans un état d'erreur ou déconnecté, le purger pour relancer
+      // Si l'état est dans un état d'erreur ou déconnecté, le purger proprement pour relancer
       if (existing.status !== 'ERROR' && existing.status !== 'DISCONNECTED' && existing.status !== 'AUTH_FAILURE') {
         return existing;
       }
       this.clients.delete(boutiqueId);
+      try {
+        if (existing.client?.pupBrowser) {
+          await existing.client.pupBrowser.close().catch(() => {});
+        }
+        await existing.client?.destroy().catch(() => {});
+      } catch (e) {}
     }
 
     // 2. Si une initialisation est déjà en cours pour cette boutique, attendre qu'elle termine
@@ -79,19 +85,7 @@ class WhatsAppManager {
         let executablePath = process.env.PUPPETEER_EXECUTABLE_PATH;
         let sparticuzArgs = [];
 
-        // 1. Try @sparticuz/chromium on Linux (Render / Docker / Vercel)
-        if (!executablePath && !isMac) {
-          try {
-            const chromium = require('@sparticuz/chromium');
-            executablePath = await chromium.executablePath();
-            sparticuzArgs = chromium.args || [];
-            console.log(`@sparticuz/chromium extracted runtime binary to: ${executablePath}`);
-          } catch (err) {
-            console.warn('@sparticuz/chromium resolution notice:', err.message);
-          }
-        }
-
-        // 2. Check standard Linux system Chrome / Chromium binaries
+        // 1. Prefer native Linux system Chrome / Chromium when available (VPS / Debian / Ubuntu)
         if (!executablePath && !isMac) {
           const possibleLinuxPaths = [
             '/usr/bin/google-chrome-stable',
@@ -106,6 +100,18 @@ class WhatsAppManager {
               console.log(`Detected Linux system Chrome at: ${p}`);
               break;
             }
+          }
+        }
+
+        // 2. Fallback to @sparticuz/chromium on serverless Linux containers
+        if (!executablePath && !isMac) {
+          try {
+            const chromium = require('@sparticuz/chromium');
+            executablePath = await chromium.executablePath();
+            sparticuzArgs = chromium.args || [];
+            console.log(`@sparticuz/chromium extracted runtime binary to: ${executablePath}`);
+          } catch (err) {
+            console.warn('@sparticuz/chromium resolution notice:', err.message);
           }
         }
 
@@ -161,6 +167,10 @@ class WhatsAppManager {
           }
         }
 
+        const modernUA = isMac
+          ? 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+          : 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
         const baseArgs = [
           '--no-sandbox',
           '--disable-setuid-sandbox',
@@ -170,18 +180,8 @@ class WhatsAppManager {
           '--disable-gpu',
           '--disable-extensions',
           '--mute-audio',
-          '--disable-remote-fonts',
-          '--disable-cache',
-          '--disk-cache-size=0',
-          '--media-cache-size=0',
-          '--disk-cache-dir=/tmp/chrome-cache-' + boutiqueId,
-          '--js-flags=--no-compilation-cache',
-          '--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36'
+          `--user-agent=${modernUA}`
         ];
-        if (!isMac) {
-          baseArgs.push('--no-zygote');
-          baseArgs.push('--single-process'); // Crucial to prevent RAM crashes in free tiers
-        }
 
         const puppeteerArgs = Array.from(new Set([...baseArgs, ...sparticuzArgs]));
 
@@ -190,14 +190,14 @@ class WhatsAppManager {
             clientId: boutiqueId, 
             dataPath: baseSessionPath 
           }),
+          authTimeoutMs: 90000,
           takeoverOnConflict: true,
           takeoverTimeoutMs: 0,
           qrMaxRetries: 10,
           webVersionCache: {
-            type: 'remote',
-            remotePath: 'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/2.2412.54.html',
+            type: 'none'
           },
-          userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+          userAgent: modernUA,
           puppeteer: {
             executablePath: executablePath || undefined,
             headless: true,
@@ -277,7 +277,7 @@ class WhatsAppManager {
         });
 
         console.log(`Starting WhatsApp client initialization for boutique ${boutiqueId}...`);
-        client.initialize().catch(err => {
+        client.initialize().catch(async err => {
           const msg = err ? String(err.message || err) : '';
           if (
             msg.includes('Execution context was destroyed') ||
@@ -292,6 +292,11 @@ class WhatsAppManager {
           console.error(`Failed to initialize WhatsApp client for ${boutiqueId}:`, err);
           clientData.status = 'ERROR';
           clientData.qrCodeUrl = null;
+          clientData.errorMessage = msg;
+          try {
+            if (client.pupBrowser) await client.pupBrowser.close().catch(() => {});
+            await client.destroy().catch(() => {});
+          } catch (e) {}
         });
 
         return clientData;

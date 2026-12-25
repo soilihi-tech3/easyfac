@@ -521,15 +521,15 @@ export default function Parametres() {
                     ) : (
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
                         <div>
-                          <div style={{ fontSize: 13, color: 'var(--warning)', fontWeight: 700 }}>
-                            WhatsApp Non Connecté
+                          <div style={{ fontSize: 13, color: waStatus.status === 'ERROR' ? 'var(--danger, #ef4444)' : 'var(--warning)', fontWeight: 700 }}>
+                            {waStatus.status === 'ERROR' ? 'Erreur lors de la génération du QR Code' : 'WhatsApp Non Connecté'}
                           </div>
                           <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
                             Cliquez pour générer le QR Code ou utilisez l'onglet Code d'association.
                           </div>
                         </div>
                         <button className="btn btn-primary" onClick={handleWaReconnect} style={{ background: '#25d366', borderColor: '#25d366', color: '#ffffff', fontWeight: 700 }}>
-                          📲 Générer le QR Code
+                          {waStatus.status === 'ERROR' ? '🔄 Réessayer de générer le QR Code' : '📲 Générer le QR Code'}
                         </button>
                       </div>
                     )
